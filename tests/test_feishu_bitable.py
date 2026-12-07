@@ -1,8 +1,10 @@
-"""飞书多维表格 Schema v5 与记录映射测试。"""
+"""飞书多维表格字段定义与记录映射测试。"""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from unittest.mock import Mock
 
 import httpx
@@ -17,8 +19,10 @@ from knowwhere.adapters.feishu_bitable import (
     READ_STATUS_OPTIONS,
     READING_NOTES_FIELD,
     READING_TIME_FIELD,
+    SCHEMA_VERSION,
     TITLE_FIELD,
     VIEW_DEFINITIONS,
+    FeishuApiError,
     FeishuBitableAdapter,
 )
 from knowwhere.config import FeishuSettings
@@ -71,7 +75,7 @@ def _binding() -> WorkspaceBinding:
         table_id="table_test",
         primary_field_name=TITLE_FIELD,
         workspace_url="https://feishu.cn/base/app_test",
-        schema_version=5,
+        schema_version=SCHEMA_VERSION,
     )
 
 
@@ -109,8 +113,8 @@ def _analysis() -> AnalysisResult:
     )
 
 
-# Schema v5 必须把三个阅读字段按顺序放在完整正文之后。
-def test_schema_v5_uses_ordered_reading_fields() -> None:
+# 三个阅读字段按顺序放在完整正文之后。
+def test_schema_uses_ordered_reading_fields() -> None:
     """验证字段集合和阅读状态定义。"""
 
     # 声明字段名称。
@@ -579,3 +583,137 @@ def test_processing_view_filter_uses_or_conditions() -> None:
         '["opt_processing"]',
         '["opt_failed"]',
     ]
+
+
+
+def _mock_archive(monkeypatch: MonkeyPatch) -> FeishuBitableAdapter:
+    adapter = _adapter()
+    monkeypatch.setattr(adapter, "ensure_workspace", _binding)
+    monkeypatch.setattr(adapter, "_find_record_id", Mock(return_value=None))
+    monkeypatch.setattr(adapter, "_workspace_owner_id", Mock(return_value="ou_owner"))
+    monkeypatch.setattr(adapter, "_application_open_id", Mock(return_value="ou_bot"))
+    monkeypatch.setattr("knowwhere.adapters.feishu_bitable._DOCUMENT_REQUEST_INTERVAL", 0)
+    return adapter
+
+
+def test_long_body_links_a_document_with_all_text(monkeypatch: MonkeyPatch) -> None:
+    adapter = _mock_archive(monkeypatch)
+    request = Mock(
+        side_effect=[
+            {"record": {"record_id": "rec_long"}},
+            {"document": {"document_id": "doclong"}},
+            {},
+            {"children": [{}] * 50},
+            {"children": [{}] * 50},
+            {"children": [{}] * 50},
+            {"children": [{}] * 27},
+            {},
+            {},
+        ]
+    )
+    monkeypatch.setattr(adapter, "_request_json", request)
+    body = ("完整中文与 emoji 🌏 " * 24_000)[:317_774]
+    result = adapter.upsert("cnt_long", "hash", replace(_content(), body_text=body), _analysis())
+
+    assert result.record_id == "rec_long"
+    created = request.call_args_list[0].kwargs["json"]["fields"]
+    assert created["全文保存方式"] == "知归数据库"
+    assert len(created["完整正文/转录"].encode("utf-8")) < 13_000
+    checkpoint = request.call_args_list[2]
+    assert checkpoint.kwargs["json"]["fields"]["全文文档草稿 ID"] == "doclong"
+    batches = request.call_args_list[3:-2]
+    assert all(len(c.kwargs["json"]["children"]) <= 50 for c in batches)
+    assert len({c.kwargs["params"]["client_token"] for c in batches}) == len(batches)
+    document_text = "".join(
+        block["text"]["elements"][0]["text_run"]["content"]
+        for call in batches
+        for block in call.kwargs["json"]["children"]
+    )
+    assert document_text == body
+    permission = request.call_args_list[-2]
+    assert permission.kwargs["json"]["member_id"] == "ou_owner"
+    assert permission.kwargs["json"]["perm"] == "view"
+    update = request.call_args_list[-1]
+    assert update.args[0] == "PUT"
+    assert update.kwargs["json"]["fields"]["飞书全文文档"]["link"] == (
+        "https://feishu.cn/docx/doclong"
+    )
+
+
+def test_cell_limit_and_document_permission_failure_keep_preview(monkeypatch: MonkeyPatch) -> None:
+    adapter = _mock_archive(monkeypatch)
+    request = Mock(
+        side_effect=[
+            FeishuApiError(1254130, "TooLargeCell"),
+            {"record": {"record_id": "rec_preview"}},
+            FeishuApiError(99991672, "missing scope"),
+        ]
+    )
+    monkeypatch.setattr(adapter, "_request_json", request)
+    body = "正文" * 5_000
+    result = adapter.upsert("cnt_preview", "hash", replace(_content(), body_text=body), _analysis())
+
+    assert result.record_id == "rec_preview"
+    assert request.call_args_list[0].kwargs["json"]["fields"]["完整正文/转录"] == body
+    fields = request.call_args_list[1].kwargs["json"]["fields"]
+    assert fields["全文保存方式"] == "知归数据库"
+    assert fields["完整正文/转录"].startswith("正文预览")
+    assert "飞书全文文档" not in fields
+    assert request.call_count == 3
+    monkeypatch.setattr(adapter, "_find_record_id", Mock(return_value="rec_preview"))
+    monkeypatch.setattr(adapter, "_find_record", Mock(return_value=None))
+    assert adapter.upsert("cnt_preview", "hash", _content(), _analysis()).record_id == "rec_preview"
+    assert request.call_count == 3
+
+
+def test_short_body_remains_in_bitable(monkeypatch: MonkeyPatch) -> None:
+    adapter = _mock_archive(monkeypatch)
+    request = Mock(return_value={"record": {"record_id": "rec_short"}})
+    monkeypatch.setattr(adapter, "_request_json", request)
+
+    assert adapter.upsert("cnt_short", "hash", _content(), _analysis()).record_id == "rec_short"
+    request.assert_called_once()
+    assert request.call_args.kwargs["json"]["fields"]["完整正文/转录"] == _content().body_text
+
+
+
+def test_retry_resumes_document_without_creating_a_new_record(monkeypatch: MonkeyPatch) -> None:
+    adapter = _mock_archive(monkeypatch)
+    store = _BindingStore()
+    store.put(_binding())
+    monkeypatch.setattr(adapter, "_binding_store", store)
+    body = "A" * 1800 + "剩余正文"
+    content = replace(_content(), body_text=body)
+    digest = sha256(body.encode()).hexdigest()
+    record = {
+        "record_id": "rec_pending",
+        "fields": {
+            CONTENT_ID_FIELD: f"cnt_{digest[:24]}",
+            "全文保存方式": "知归数据库",
+            "全文文档草稿 ID": "docpending",
+        },
+    }
+    request = Mock(
+        side_effect=[
+            {"items": [record]},
+            {"items": [{"block_type": 2, "text": {"elements": [
+                {"text_run": {"content": "A" * 1800}}
+            ]}}]},
+            {"children": [{}]},
+            {},
+            {},
+        ]
+    )
+    monkeypatch.setattr(adapter, "_request_json", request)
+    archive = adapter._archive_result(_binding(), "rec_pending")
+
+    assert adapter.archive_exists(archive, content)
+    append = request.call_args_list[2]
+    assert append.args == (
+        "POST", "/open-apis/docx/v1/documents/docpending/blocks/docpending/children"
+    )
+    assert append.kwargs["json"]["children"] == [
+        {"block_type": 2, "text": {"elements": [{"text_run": {"content": "剩余正文"}}]}}
+    ]
+    assert request.call_args.kwargs["json"]["fields"]["全文文档草稿 ID"] == ""
+    assert request.call_args.kwargs["json"]["fields"]["全文保存方式"] == "飞书文档"

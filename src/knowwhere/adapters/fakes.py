@@ -92,7 +92,9 @@ class FakeArchive(RecordArchivePort):
     archives_by_content_id: dict[str, ArchiveResult] = field(default_factory=dict)
 
     # 检查 Fake 外部记录是否仍存在。
-    def archive_exists(self, archive: ArchiveResult) -> bool:
+    def archive_exists(
+        self, archive: ArchiveResult, content: ExtractedContent | None = None
+    ) -> bool:
         """按记录 ID 模拟远端存在性检查。"""
 
         return archive.record_id in self.existing_record_ids
