@@ -27,13 +27,15 @@ docker compose -f compose.yml -f compose.postgres.yml --profile gateway up -d --
 docker compose -f compose.yml -f compose.postgres.yml logs -f gateway
 ```
 
-单纯 `restart` 不会重新加载 `.env`。调整视觉模型、Cookie 等运行配置无需重建镜像；切换 `KW_ASR_PROVIDER` 会改变镜像依赖，必须先使用对应前缀执行 `build app`，再重新创建 Gateway。
+单纯 `restart` 不会重新加载 `.env`。调整模型参数、Cookie 等运行配置无需重建镜像；切换 `KW_ASR_PROVIDER` 或 `KW_VISION_PROVIDER` 会改变镜像依赖，必须先使用对应前缀执行 `build app`，再重新创建 Gateway。
 
 重新创建容器前等待当前任务处理结束。不要使用 `down -v`，该选项会删除当前 Compose 项目声明的命名卷，包括模型缓存和临时数据；新建数据库路径下也会删除 PostgreSQL 数据卷。完整停止、备份和更新流程见[部署与维护教程](https://ybh-ybh.github.io/know-where/#quickstart)。
 
 ## 图文视觉理解
 
-归档小红书或抖音图文时，需同时配置三项：
+### 视觉模型
+
+选择 `KW_VISION_PROVIDER=openai`（默认）时，归档小红书或抖音图文需同时配置三项：
 
 ```dotenv
 # 视觉模型 API Key。
@@ -47,6 +49,23 @@ KW_VISION_MODEL=REPLACE_ME
 视觉接口使用 OpenAI 兼容消息格式，将有序图片以 Base64 形式发送给视觉模型；生成的图文理解文本随后发送给文本模型分类与总结。配置供应商不支持的思考模式时，可将模板中的 `KW_VISION_THINKING_MODE` 留空。
 
 按前文重新创建 Gateway，再发送一条可访问的图文链接。验证机器人返回的记录包含图文理解结果和摘要；只确认页面能打开不足以证明图片下载和视觉链路成功。
+
+### 本地 OCR
+
+如果只需要提取图中文字，在 `.env` 中设置：
+
+```dotenv
+KW_VISION_PROVIDER=tesseract
+KW_TESSERACT_LANGUAGES=chi_sim+eng
+```
+
+Docker 构建会安装 Tesseract 和简体中文、英文语言包。使用前文对应的 Compose 前缀执行
+`build app`，再重新创建 Gateway。直接运行 Python 时，先安装 Tesseract 和对应语言包；
+可通过 `KW_TESSERACT_PATH` 指定可执行文件路径。
+额外语言需安装相应的 Tesseract 语言包，再更新 `KW_TESSERACT_LANGUAGES`。
+`KW_TESSERACT_TIMEOUT_SECONDS` 默认为每张图 30 秒。
+
+本地 OCR 保留作品配文和按原顺序识别的文字。模型仍会总结文字，图像语义理解由视觉模型模式提供。
 
 ## 视频语音转录
 

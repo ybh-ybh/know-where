@@ -26,6 +26,7 @@ from knowwhere.adapters.juejin import JuejinArticleExtractor
 from knowwhere.adapters.llm_openai import PromptFirstOpenAiCompatibleLlm
 from knowwhere.adapters.local_temp_storage import LocalTempWorkspaceFactory
 from knowwhere.adapters.tencent_asr import TencentFileAsrProvider
+from knowwhere.adapters.tesseract_ocr import TesseractOcrProvider
 from knowwhere.adapters.wechat import WeChatArticleExtractor
 from knowwhere.adapters.xiaohongshu import (
     XiaohongshuContentExtractor,
@@ -34,7 +35,7 @@ from knowwhere.adapters.xiaohongshu import (
 )
 from knowwhere.application.media import AudioTranscriptionService
 from knowwhere.application.pipeline import MvpPipeline, PipelineDependencies
-from knowwhere.application.ports import AsrProviderPort
+from knowwhere.application.ports import AsrProviderPort, VisionProviderPort
 from knowwhere.config import AppSettings
 from knowwhere.infrastructure.database import Database
 from knowwhere.infrastructure.repositories import SqlTaskRepository, SqlWorkspaceBindingStore
@@ -112,7 +113,11 @@ def build_runtime(config_path: Path | None = None) -> Runtime:
     # 三个平台共用的音频分段转录编排。
     transcriber = AudioTranscriptionService(asr)
     # 图文视觉模型在未配置时由平台提取器给出精确错误。
-    vision = GlmVisionProvider(settings.vision) if settings.vision is not None else None
+    vision: VisionProviderPort | None = None
+    if settings.vision_provider == "tesseract":
+        vision = TesseractOcrProvider(settings.tesseract)
+    elif settings.vision is not None:
+        vision = GlmVisionProvider(settings.vision)
     # 抖音公开图文与视频提取器。
     douyin_extractor = DouyinContentExtractor(
         settings=settings.douyin,
