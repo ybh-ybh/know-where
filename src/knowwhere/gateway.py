@@ -33,7 +33,11 @@ SUPPORTED_ARTICLE_URL_PATTERN = re.compile(
     r"b23\.tv/[A-Za-z0-9_-]+/?(?:\?[^\s<>\"']*)?|"
     r"(?:www\.)?github\.com/[A-Za-z0-9][A-Za-z0-9-]{0,38}/"
     r"[A-Za-z0-9._-]{1,100}/?(?:[?#][^\s<>\"']*)?"
-    r"(?![A-Za-z0-9._/-])"
+    r"(?![A-Za-z0-9._/-])|"
+    r"huggingface\.co/(?:spaces/[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*"
+    r"|docs/[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+"
+    r"|blog/[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)?)"
+    r"/?(?:[?#][^\s<>\"']*)?(?![A-Za-z0-9._/-])"
     r")"
 )
 

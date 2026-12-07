@@ -22,6 +22,7 @@ from knowwhere.adapters.faster_whisper_asr import FasterWhisperAsrProvider
 from knowwhere.adapters.feishu_bitable import FeishuBitableAdapter
 from knowwhere.adapters.github import GitHubReadmeExtractor
 from knowwhere.adapters.glm_vision import GlmVisionProvider
+from knowwhere.adapters.hugging_face import HuggingFaceArticleExtractor
 from knowwhere.adapters.juejin import JuejinArticleExtractor
 from knowwhere.adapters.llm_openai import PromptFirstOpenAiCompatibleLlm
 from knowwhere.adapters.local_temp_storage import LocalTempWorkspaceFactory
@@ -90,6 +91,7 @@ def build_runtime(config_path: Path | None = None) -> Runtime:
         "www.juejin.cn": juejin_extractor,
         "github.com": github_extractor,
         "www.github.com": github_extractor,
+        "huggingface.co": HuggingFaceArticleExtractor(),
     }
     # 可配置的本地下载和 FFmpeg 工作目录。
     temp_workspaces = LocalTempWorkspaceFactory(settings.temp_storage)
