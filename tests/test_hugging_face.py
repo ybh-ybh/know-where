@@ -6,6 +6,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from knowwhere.adapters.article_router import ArticleExtractorRouter
 from knowwhere.adapters.hugging_face import HuggingFaceArticleExtractor
 from knowwhere.gateway import extract_supported_url
 
@@ -146,3 +147,39 @@ def test_configured_space_host_keeps_the_original_hub_url() -> None:
 def test_configured_space_host_must_be_a_public_hf_space_domain() -> None:
     with pytest.raises(ValueError, match="hf.space"):
         HuggingFaceArticleExtractor(space_hosts={"huggingface/moe-blogpost": "localhost"})
+
+
+
+def test_direct_space_runtime_url_skips_hub_and_uses_configured_canonical_url() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == f"{_HOST}/"
+        return httpx.Response(
+            200, headers={"Content-Type": "text/html"},
+            text=f"<main><h1>MoE Handbook</h1><p>{_PARAGRAPH}</p></main>",
+        )
+
+    assert extract_supported_url(f"{_HOST}/?share=1") == f"{_HOST}/?share=1"
+    assert extract_supported_url(f"{_HOST}.example.org/") is None
+    assert extract_supported_url(f"{_HOST}/internal") is None
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        plain = HuggingFaceArticleExtractor(client)
+        mapped = HuggingFaceArticleExtractor(
+            client, space_hosts={"huggingface/moe-blogpost": "huggingface-moe-blogpost.hf.space"},
+        )
+        assert ArticleExtractorRouter({"huggingface.co": plain}).extract(_HOST).canonical_url == (
+            f"{_HOST}/"
+        )
+        assert ArticleExtractorRouter({"huggingface.co": mapped}).extract(_HOST).canonical_url == (
+            _SPACE
+        )
+
+
+def test_hub_network_failure_suggests_using_the_runtime_url() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("unreachable", request=request)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(RuntimeError, match=r"hf\.space"),
+    ):
+        HuggingFaceArticleExtractor(client).extract(_SPACE)

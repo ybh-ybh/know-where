@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from knowwhere.adapters.hugging_face import is_space_runtime_host
 from knowwhere.application.ports import ContentExtractorPort, ExtractionProgress
 from knowwhere.domain.models import ExtractedContent
 
@@ -38,6 +39,8 @@ class ArticleExtractorRouter(ContentExtractorPort):
             raise ValueError("文章链接必须使用 HTTPS")
         # 已注册的平台提取器。
         extractor = self._extractors.get(hostname)
+        if extractor is None and is_space_runtime_host(hostname):
+            extractor = self._extractors.get("huggingface.co")
         if extractor is None:
             raise ValueError(f"暂不支持该文章平台: {hostname or '缺少主机名'}")
         return extractor.extract(url, progress)

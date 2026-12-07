@@ -30,6 +30,11 @@ _BODY_SELECTORS = {
 }
 
 
+def is_space_runtime_host(host: str) -> bool:
+    """识别 Hugging Face 托管的单级 Space 运行域名。"""
+    return _RUNTIME_HOST.fullmatch(host) is not None
+
+
 class HuggingFaceArticleExtractor(ContentExtractorPort):
     """提取公开文章正文，Space 运行地址由官方 Hub API 提供。"""
 
@@ -51,21 +56,43 @@ class HuggingFaceArticleExtractor(ContentExtractorPort):
         self, url: str, progress: ExtractionProgress | None = None
     ) -> ExtractedContent:
         parts = urlsplit(url.strip())
-        if parts.scheme != "https" or parts.netloc.lower() != _HUB:
-            raise ValueError("Hugging Face 提取器只接受 https://huggingface.co 链接")
+        host = parts.netloc.lower()
+        if parts.scheme != "https" or (host != _HUB and not is_space_runtime_host(host)):
+            raise ValueError("Hugging Face 提取器只接受官方 Hub 或 Space HTTPS 链接")
 
         path = parts.path.rstrip("/")
-        canonical_url = f"https://{_HUB}{path}"
-        space = _SPACE_PATH.fullmatch(path)
-        if space is not None:
-            owner, name = space.groups()
-            title, body, author = self._extract_space(owner, name)
-        elif _DOCUMENT_PATH.fullmatch(path):
-            kind = path.split("/")[1]
-            page, _ = self._download(canonical_url)
-            title, body, author = self._read_html(page, kind)
+        if is_space_runtime_host(host):
+            if parts.path not in {"", "/"}:
+                raise ValueError("请发送 Space 运行页的首页地址")
+            repo_ids = [
+                repo for repo, mapped_host in self._space_hosts.items() if mapped_host == host
+            ]
+            if len(repo_ids) == 1:
+                repo = repo_ids[0]
+                content_id = f"spaces/{repo}"
+                canonical_url = f"https://{_HUB}/{content_id}"
+                owner = repo.split("/", 1)[0]
+            else:
+                content_id = f"space-runtime/{host}"
+                canonical_url = f"https://{host}/"
+                owner = ""
+            title, body, author = self._extract_space_page(host, owner)
         else:
-            raise ValueError("只支持 Hugging Face 文档、博客和公开 Space 主页")
+            canonical_url = f"https://{_HUB}{path}"
+            content_id = path.lstrip("/")
+            space = _SPACE_PATH.fullmatch(path)
+            if space is not None:
+                owner, name = space.groups()
+                host = self._space_hosts.get(f"{owner}/{name}") or self._resolve_space_host(
+                    owner, name
+                )
+                title, body, author = self._extract_space_page(host, owner)
+            elif _DOCUMENT_PATH.fullmatch(path):
+                kind = path.split("/")[1]
+                page, _ = self._download(canonical_url)
+                title, body, author = self._read_html(page, kind)
+            else:
+                raise ValueError("只支持 Hugging Face 文档、博客和公开 Space 主页")
 
         if not title or len(body) < _MIN_BODY_CHARACTERS:
             raise ValueError("Hugging Face 页面未提供可归档的文章正文")
@@ -78,11 +105,10 @@ class HuggingFaceArticleExtractor(ContentExtractorPort):
             body_text=body,
             published_at=None,
             quality=ContentQuality.FULL,
-            platform_content_id=path.lstrip("/"),
+            platform_content_id=content_id,
         )
 
-    def _extract_space(self, owner: str, name: str) -> tuple[str, str, str]:
-        host = self._space_hosts.get(f"{owner}/{name}") or self._resolve_space_host(owner, name)
+    def _extract_space_page(self, host: str, owner: str) -> tuple[str, str, str]:
         page, media_type = self._download(f"https://{host}/")
         title, body, author = (
             self._read_html(page, "space") if media_type == "text/html" else ("", "", "")
@@ -95,7 +121,13 @@ class HuggingFaceArticleExtractor(ContentExtractorPort):
         return title, body, author or owner
 
     def _resolve_space_host(self, owner: str, name: str) -> str:
-        metadata_bytes, _ = self._download(f"https://{_HUB}/api/spaces/{owner}/{name}")
+        try:
+            metadata_bytes, _ = self._download(f"https://{_HUB}/api/spaces/{owner}/{name}")
+        except (httpx.ConnectError, httpx.TimeoutException) as error:
+            raise RuntimeError(
+                "无法连接 Hugging Face Hub API，请发送 Space 的 https://*.hf.space/ 运行页地址，"
+                "或在 KW_HUGGING_FACE_SPACE_HOSTS 中配置官方运行域名"
+            ) from error
         metadata = json.loads(metadata_bytes)
         if metadata.get("private") or metadata.get("gated"):
             raise ValueError("只支持公开且无需申请访问的 Hugging Face Space")

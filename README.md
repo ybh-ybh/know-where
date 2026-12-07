@@ -132,7 +132,7 @@ Docker 部署需要重新创建 Gateway 容器，单纯 `restart` 不会重新�
 - 面向公开内容，不支持私密、付费或已删除内容；部分平台需要有效网页会话，仍受验证与限流影响。
 - 飞书入口只处理私聊，一条消息只取第一个受支持链接。
 - GitHub 只接受仓库主页，要求公开仓库有可读取的默认分支根目录 README。
-- Hugging Face Space 需要公开运行页，并提供可直接读取的 HTML 文章或包含正文的 llms.txt。交互应用中的动态输出需要能以文章形式访问。遇到 Hub API 网络超时，可通过 .env 中的 KW_HUGGING_FACE_SPACE_HOSTS 指定已核实的公开 Space 运行域名。
+- Hugging Face Space 需要公开运行页，并提供可直接读取的 HTML 文章或包含正文的 llms.txt。交互应用中的动态输出需要能以文章形式访问。遇到 Hub API 网络超时，可直接发送官方 hf.space 运行页首页，或配置已核实的运行域名以继续使用 Hub 链接。详见[Space 运行地址配置](docs/ADVANCED_USAGE.md#hugging-face-space-运行地址)。
 - 视频基于配文、简介与语音转录总结，不理解视频画面；速度受网络、媒体大小和模型性能影响。
 - 当前通过飞书表格回顾和管理内容，未提供机器人知识问答或独立搜索页面。
 

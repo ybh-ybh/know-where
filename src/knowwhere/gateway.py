@@ -37,7 +37,9 @@ SUPPORTED_ARTICLE_URL_PATTERN = re.compile(
     r"huggingface\.co/(?:spaces/[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*"
     r"|docs/[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+"
     r"|blog/[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)?)"
-    r"/?(?:[?#][^\s<>\"']*)?(?![A-Za-z0-9._/-])"
+    r"/?(?:[?#][^\s<>\"']*)?(?![A-Za-z0-9._/-])|"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.hf\.space"
+    r"/?(?:[?#][^\s<>\"']*)?(?![A-Za-z0-9._/:-])"
     r")"
 )
 
