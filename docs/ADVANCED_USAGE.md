@@ -190,3 +190,25 @@ docker compose -f compose.yml -f compose.postgres.yml run --rm app process "http
 CLI 会执行真实提取、模型调用与飞书写入，并非离线检查；也不会触发机器人私聊中的用户授权步骤。首次个人使用仍应通过机器人完成链接归档，确认自己能访问记录。
 
 更多排错见[网页部署教程](https://ybh-ybh.github.io/know-where/#quickstart)。
+
+
+## Hugging Face Space 运行地址
+
+正常情况下，发送官方 Hub 地址即可。若服务器无法访问 Hub API，可在 Space 的 **Embed this Space**
+菜单查看 iframe 的 `src`，直接把官方 `https://…hf.space/` 运行页首页发给机器人。
+
+如果希望继续发送 Hub 链接，可在能访问 Hugging Face 的设备上查询：
+
+```sh
+curl -fsS 'https://huggingface.co/api/spaces/<所有者>/<Space名称>'
+```
+
+选择响应 `runtime.domains` 中状态为 `READY` 的官方 `.hf.space` 域名。保留仓库 ID 的大小写，
+将它加入 `.env` 的 `KW_HUGGING_FACE_SPACE_HOSTS`，然后按前文重新创建 Gateway。
+
+```dotenv
+KW_HUGGING_FACE_SPACE_HOSTS='{"owner/space":"owner-space.hf.space"}'
+```
+
+配置映射后，发送运行地址也会归档到相同的 Hub 规范链接。没有映射的运行地址使用自己的 URL
+作为去重依据。这两种方式只访问公开运行页；摘要仍由现有文本模型生成。

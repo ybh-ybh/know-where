@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -315,6 +316,8 @@ class AppSettings(BaseModel):
     llm: LlmProviderSettings
     # 图文视觉模型；未配置时文章与视频仍可运行。
     vision: VisionModelSettings | None = None
+    # 部署网络无法连接 Hub API 时，可按公开 Space 指定已核实的运行域名。
+    hugging_face_space_hosts: dict[str, str] = Field(default_factory=dict)
     # 抖音媒体下载限制与工具路径。
     douyin: DouyinSettings = Field(default_factory=DouyinSettings)
     # 小红书媒体下载限制与工具路径。
@@ -443,6 +446,9 @@ class AppSettings(BaseModel):
                 "thinking_mode": values.get("KW_LLM_THINKING_MODE", "disabled") or None,
             },
             "vision": vision_data,
+            "hugging_face_space_hosts": json.loads(
+                _optional_value(values, "KW_HUGGING_FACE_SPACE_HOSTS") or "{}"
+            ),
             "douyin": {
                 "request_timeout_seconds": values.get(
                     "KW_DOUYIN_REQUEST_TIMEOUT_SECONDS", "60"

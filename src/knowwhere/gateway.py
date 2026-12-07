@@ -33,7 +33,13 @@ SUPPORTED_ARTICLE_URL_PATTERN = re.compile(
     r"b23\.tv/[A-Za-z0-9_-]+/?(?:\?[^\s<>\"']*)?|"
     r"(?:www\.)?github\.com/[A-Za-z0-9][A-Za-z0-9-]{0,38}/"
     r"[A-Za-z0-9._-]{1,100}/?(?:[?#][^\s<>\"']*)?"
-    r"(?![A-Za-z0-9._/-])"
+    r"(?![A-Za-z0-9._/-])|"
+    r"huggingface\.co/(?:spaces/[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*"
+    r"|docs/[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+"
+    r"|blog/[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)?)"
+    r"/?(?:[?#][^\s<>\"']*)?(?![A-Za-z0-9._/-])|"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.hf\.space"
+    r"/?(?:[?#][^\s<>\"']*)?(?![A-Za-z0-9._/:-])"
     r")"
 )
 
@@ -183,8 +189,8 @@ class _MessageHandler:
         try:
             self._reply_client.reply_text(
                 message_id,
-                "知归已收到消息，但没有识别到微信公众号、稀土掘金、GitHub 或抖音链接。"
-                "请直接粘贴受支持的文章、仓库或抖音图文/视频链接。",
+                "知归已收到消息，但没有识别到受支持的链接。"
+                "请直接粘贴受支持的文章、文档、仓库、图文或视频的原始链接。",
             )
         except Exception:
             return
