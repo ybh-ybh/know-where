@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 import httpx
@@ -32,7 +33,16 @@ _BODY_SELECTORS = {
 class HuggingFaceArticleExtractor(ContentExtractorPort):
     """提取公开文章正文，Space 运行地址由官方 Hub API 提供。"""
 
-    def __init__(self, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        client: httpx.Client | None = None,
+        *,
+        space_hosts: Mapping[str, str] | None = None,
+    ) -> None:
+        self._space_hosts = dict(space_hosts or {})
+        for repo_id, host in self._space_hosts.items():
+            if not _SPACE_PATH.fullmatch(f"/spaces/{repo_id}") or not _RUNTIME_HOST.fullmatch(host):
+                raise ValueError("Space 运行地址映射必须使用所有者/仓库名和 *.hf.space 域名")
         self._client = client or httpx.Client(
             timeout=httpx.Timeout(15.0), headers={"User-Agent": "KnowWhere/0.1"}
         )
@@ -72,6 +82,19 @@ class HuggingFaceArticleExtractor(ContentExtractorPort):
         )
 
     def _extract_space(self, owner: str, name: str) -> tuple[str, str, str]:
+        host = self._space_hosts.get(f"{owner}/{name}") or self._resolve_space_host(owner, name)
+        page, media_type = self._download(f"https://{host}/")
+        title, body, author = (
+            self._read_html(page, "space") if media_type == "text/html" else ("", "", "")
+        )
+        if len(body) < _MIN_BODY_CHARACTERS:
+            markdown = self._space_markdown(host)
+            body = markdown or body
+            if not title and markdown:
+                title = markdown.splitlines()[0].lstrip("# ").strip()
+        return title, body, author or owner
+
+    def _resolve_space_host(self, owner: str, name: str) -> str:
         metadata_bytes, _ = self._download(f"https://{_HUB}/api/spaces/{owner}/{name}")
         metadata = json.loads(metadata_bytes)
         if metadata.get("private") or metadata.get("gated"):
@@ -88,17 +111,7 @@ class HuggingFaceArticleExtractor(ContentExtractorPort):
         )
         if host is None:
             raise ValueError("Hugging Face Space 没有可用的公共运行地址")
-
-        page, media_type = self._download(f"https://{host}/")
-        title, body, author = (
-            self._read_html(page, "space") if media_type == "text/html" else ("", "", "")
-        )
-        if len(body) < _MIN_BODY_CHARACTERS:
-            markdown = self._space_markdown(host)
-            body = markdown or body
-            if not title and markdown:
-                title = markdown.splitlines()[0].lstrip("# ").strip()
-        return title, body, author or owner
+        return str(host)
 
     def _space_markdown(self, host: str) -> str:
         try:
@@ -168,4 +181,3 @@ class HuggingFaceArticleExtractor(ContentExtractorPort):
                 text = "\x60\x60\x60\n" + node.get_text().strip("\n") + "\n\x60\x60\x60"
             blocks.append(text)
         return "\n\n".join(blocks)
-

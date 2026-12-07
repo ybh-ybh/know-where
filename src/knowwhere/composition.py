@@ -91,7 +91,9 @@ def build_runtime(config_path: Path | None = None) -> Runtime:
         "www.juejin.cn": juejin_extractor,
         "github.com": github_extractor,
         "www.github.com": github_extractor,
-        "huggingface.co": HuggingFaceArticleExtractor(),
+        "huggingface.co": HuggingFaceArticleExtractor(
+            space_hosts=settings.hugging_face_space_hosts
+        ),
     }
     # 可配置的本地下载和 FFmpeg 工作目录。
     temp_workspaces = LocalTempWorkspaceFactory(settings.temp_storage)

@@ -122,3 +122,27 @@ def test_gateway_matches_space_homepage_but_not_repository_tabs() -> None:
     assert extract_supported_url(f'{{"text":"归档 {_SPACE}。"}}') == _SPACE
     assert extract_supported_url(f'{{"text":"{_SPACE}/tree/main"}}') is None
 
+
+
+def test_configured_space_host_keeps_the_original_hub_url() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == f"{_HOST}/"
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/html"},
+            text=f"<main><h1>MoE handbook</h1><p>{_PARAGRAPH}</p></main>",
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        extractor = HuggingFaceArticleExtractor(
+            client, space_hosts={"huggingface/moe-blogpost": "huggingface-moe-blogpost.hf.space"}
+        )
+        result = extractor.extract(_SPACE)
+
+    assert result.canonical_url == _SPACE
+    assert result.title == "MoE handbook"
+
+
+def test_configured_space_host_must_be_a_public_hf_space_domain() -> None:
+    with pytest.raises(ValueError, match="hf.space"):
+        HuggingFaceArticleExtractor(space_hosts={"huggingface/moe-blogpost": "localhost"})
