@@ -24,9 +24,9 @@ from knowwhere.adapters.github import GitHubReadmeExtractor
 from knowwhere.adapters.glm_vision import GlmVisionProvider
 from knowwhere.adapters.juejin import JuejinArticleExtractor
 from knowwhere.adapters.llm_openai import PromptFirstOpenAiCompatibleLlm
-from knowwhere.adapters.local_ocr import TesseractOcrProvider
 from knowwhere.adapters.local_temp_storage import LocalTempWorkspaceFactory
 from knowwhere.adapters.tencent_asr import TencentFileAsrProvider
+from knowwhere.adapters.tesseract_ocr import TesseractOcrProvider
 from knowwhere.adapters.wechat import WeChatArticleExtractor
 from knowwhere.adapters.xiaohongshu import (
     XiaohongshuContentExtractor,
@@ -114,8 +114,8 @@ def build_runtime(config_path: Path | None = None) -> Runtime:
     transcriber = AudioTranscriptionService(asr)
     # 图文视觉模型在未配置时由平台提取器给出精确错误。
     vision: VisionProviderPort | None = None
-    if settings.vision_provider == "local_ocr":
-        vision = TesseractOcrProvider(settings.local_ocr)
+    if settings.vision_provider == "tesseract":
+        vision = TesseractOcrProvider(settings.tesseract)
     elif settings.vision is not None:
         vision = GlmVisionProvider(settings.vision)
     # 抖音公开图文与视频提取器。

@@ -43,8 +43,8 @@ CONFIG_KEYS = (
     "KW_FASTER_WHISPER_CPU_THREADS",
     "KW_FASTER_WHISPER_ALLOW_MODEL_DOWNLOAD",
     "KW_VISION_PROVIDER",
-    "KW_LOCAL_OCR_LANGUAGES",
-    "KW_LOCAL_OCR_TIMEOUT_SECONDS",
+    "KW_TESSERACT_LANGUAGES",
+    "KW_TESSERACT_TIMEOUT_SECONDS",
     "KW_TESSERACT_PATH",
     "KW_VISION_API_KEY",
     "KW_VISION_BASE_URL",
@@ -445,7 +445,7 @@ def test_tencent_asr_rejects_local_temp_storage(
 
 
 
-def test_local_ocr_does_not_require_vision_credentials(
+def test_tesseract_does_not_require_vision_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for key in CONFIG_KEYS:
@@ -460,10 +460,10 @@ def test_local_ocr_does_not_require_vision_credentials(
                 "KW_LLM_BASE_URL=https://llm.example/v1",
                 "KW_LLM_MODEL=test-model",
                 "KW_DATABASE_URL=postgresql+psycopg://localhost/knowwhere",
-                "KW_VISION_PROVIDER=local_ocr",
+                "KW_VISION_PROVIDER=tesseract",
                 "KW_VISION_API_KEY=leftover",
-                "KW_LOCAL_OCR_LANGUAGES=chi_sim+eng",
-                "KW_LOCAL_OCR_TIMEOUT_SECONDS=10",
+                "KW_TESSERACT_LANGUAGES=chi_sim+eng",
+                "KW_TESSERACT_TIMEOUT_SECONDS=10",
             )
         ),
         encoding="utf-8",
@@ -471,7 +471,7 @@ def test_local_ocr_does_not_require_vision_credentials(
 
     settings = AppSettings.load(env_file)
 
-    assert settings.vision_provider == "local_ocr"
+    assert settings.vision_provider == "tesseract"
     assert settings.vision is None
-    assert settings.local_ocr.languages == "chi_sim+eng"
-    assert settings.local_ocr.timeout_seconds == 10
+    assert settings.tesseract.languages == "chi_sim+eng"
+    assert settings.tesseract.timeout_seconds == 10

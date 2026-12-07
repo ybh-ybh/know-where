@@ -642,7 +642,7 @@ class XiaohongshuContentExtractor(ContentExtractorPort):
         if self._vision is None:
             raise ValueError(
                 "处理小红书图文必须配置 KW_VISION_API_KEY/BASE_URL/MODEL "
-                "或选择 KW_VISION_PROVIDER=local_ocr"
+                "或选择 KW_VISION_PROVIDER=tesseract"
             )
         with self._temp_workspaces.create("knowwhere-xiaohongshu-images-") as temp_dir:
             # 当前临时目录。

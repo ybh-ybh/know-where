@@ -218,7 +218,7 @@ class VisionModelSettings(BaseModel):
         return value.strip().lower()
 
 
-class LocalOcrSettings(BaseModel):
+class TesseractSettings(BaseModel):
     """内嵌 Tesseract OCR 配置。"""
 
     executable: str = Field(default="tesseract", min_length=1)
@@ -323,8 +323,8 @@ class AppSettings(BaseModel):
     llm: LlmProviderSettings
     # 图文视觉模型；未配置时文章与视频仍可运行。
     vision: VisionModelSettings | None = None
-    vision_provider: Literal["openai", "local_ocr"] = "openai"
-    local_ocr: LocalOcrSettings = Field(default_factory=LocalOcrSettings)
+    vision_provider: Literal["openai", "tesseract"] = "openai"
+    tesseract: TesseractSettings = Field(default_factory=TesseractSettings)
     # 抖音媒体下载限制与工具路径。
     douyin: DouyinSettings = Field(default_factory=DouyinSettings)
     # 小红书媒体下载限制与工具路径。
@@ -457,13 +457,13 @@ class AppSettings(BaseModel):
             },
             "vision": vision_data,
             "vision_provider": vision_provider,
-            "local_ocr": (
+            "tesseract": (
                 {
                     "executable": values.get("KW_TESSERACT_PATH", "tesseract"),
-                    "languages": values.get("KW_LOCAL_OCR_LANGUAGES", "chi_sim+eng"),
-                    "timeout_seconds": values.get("KW_LOCAL_OCR_TIMEOUT_SECONDS", "30"),
+                    "languages": values.get("KW_TESSERACT_LANGUAGES", "chi_sim+eng"),
+                    "timeout_seconds": values.get("KW_TESSERACT_TIMEOUT_SECONDS", "30"),
                 }
-                if vision_provider == "local_ocr"
+                if vision_provider == "tesseract"
                 else {}
             ),
             "douyin": {

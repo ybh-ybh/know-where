@@ -6,13 +6,13 @@ import os
 import subprocess
 
 from knowwhere.application.ports import VisionInput, VisionProviderPort
-from knowwhere.config import LocalOcrSettings
+from knowwhere.config import TesseractSettings
 
 
 class TesseractOcrProvider(VisionProviderPort):
     """按原顺序提取图片文字，保留作品配文。"""
 
-    def __init__(self, settings: LocalOcrSettings) -> None:
+    def __init__(self, settings: TesseractSettings) -> None:
         self._settings = settings
 
     def describe(self, images: tuple[VisionInput, ...], caption: str) -> str:

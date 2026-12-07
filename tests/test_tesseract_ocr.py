@@ -8,9 +8,9 @@ from unittest.mock import call, patch
 
 import pytest
 
-from knowwhere.adapters.local_ocr import TesseractOcrProvider
+from knowwhere.adapters.tesseract_ocr import TesseractOcrProvider
 from knowwhere.application.ports import VisionInput
-from knowwhere.config import LocalOcrSettings
+from knowwhere.config import TesseractSettings
 
 
 def test_ocr_preserves_caption_and_image_order(tmp_path: Path) -> None:
@@ -18,9 +18,9 @@ def test_ocr_preserves_caption_and_image_order(tmp_path: Path) -> None:
     for path in paths:
         path.write_bytes(b"image")
     images = tuple(VisionInput(path=path, media_type="image/test") for path in paths)
-    provider = TesseractOcrProvider(LocalOcrSettings(executable="ocr", timeout_seconds=10))
+    provider = TesseractOcrProvider(TesseractSettings(executable="ocr", timeout_seconds=10))
 
-    with patch("knowwhere.adapters.local_ocr.subprocess.run") as run:
+    with patch("knowwhere.adapters.tesseract_ocr.subprocess.run") as run:
         run.side_effect = [
             subprocess.CompletedProcess([], 0, stdout="  第一段 \n"),
             subprocess.CompletedProcess([], 0, stdout="Second page"),
@@ -38,10 +38,10 @@ def test_ocr_preserves_caption_and_image_order(tmp_path: Path) -> None:
 def test_missing_tesseract_has_an_actionable_error(tmp_path: Path) -> None:
     path = tmp_path / "image.png"
     path.write_bytes(b"image")
-    provider = TesseractOcrProvider(LocalOcrSettings())
+    provider = TesseractOcrProvider(TesseractSettings())
 
     with (
-        patch("knowwhere.adapters.local_ocr.subprocess.run", side_effect=FileNotFoundError),
+        patch("knowwhere.adapters.tesseract_ocr.subprocess.run", side_effect=FileNotFoundError),
         pytest.raises(RuntimeError, match="KW_TESSERACT_PATH"),
     ):
         provider.describe((VisionInput(path, "image/png"),), "")

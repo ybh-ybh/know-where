@@ -28,7 +28,7 @@ ARG KW_VISION_PROVIDER=openai
 # FFmpeg 是视频音频标准化的运行时依赖；系统用户在复制项目文件前固定创建。
 RUN case "${KW_VISION_PROVIDER}" in \
         openai) set -- ffmpeg ;; \
-        local_ocr) set -- ffmpeg tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng ;; \
+        tesseract) set -- ffmpeg tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng ;; \
         *) echo "不支持的 KW_VISION_PROVIDER: ${KW_VISION_PROVIDER}" >&2; exit 1 ;; \
     esac && \
     sed -i \

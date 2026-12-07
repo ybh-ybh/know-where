@@ -55,15 +55,15 @@ KW_VISION_MODEL=REPLACE_ME
 如果只需要提取图中文字，在 `.env` 中设置：
 
 ```dotenv
-KW_VISION_PROVIDER=local_ocr
-KW_LOCAL_OCR_LANGUAGES=chi_sim+eng
+KW_VISION_PROVIDER=tesseract
+KW_TESSERACT_LANGUAGES=chi_sim+eng
 ```
 
 Docker 构建会安装 Tesseract 和简体中文、英文语言包。使用前文对应的 Compose 前缀执行
 `build app`，再重新创建 Gateway。直接运行 Python 时，先安装 Tesseract 和对应语言包；
 可通过 `KW_TESSERACT_PATH` 指定可执行文件路径。
-额外语言需安装相应的 Tesseract 语言包，再更新 `KW_LOCAL_OCR_LANGUAGES`。
-`KW_LOCAL_OCR_TIMEOUT_SECONDS` 默认为每张图 30 秒。
+额外语言需安装相应的 Tesseract 语言包，再更新 `KW_TESSERACT_LANGUAGES`。
+`KW_TESSERACT_TIMEOUT_SECONDS` 默认为每张图 30 秒。
 
 本地 OCR 保留作品配文和按原顺序识别的文字。模型仍会总结文字，图像语义理解由视觉模型模式提供。
 
