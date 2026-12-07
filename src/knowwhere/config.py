@@ -218,6 +218,14 @@ class VisionModelSettings(BaseModel):
         return value.strip().lower()
 
 
+class LocalOcrSettings(BaseModel):
+    """内嵌 Tesseract OCR 配置。"""
+
+    executable: str = Field(default="tesseract", min_length=1)
+    languages: str = Field(default="chi_sim+eng", pattern=r"^[A-Za-z0-9_]+(\+[A-Za-z0-9_]+)*$")
+    timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+
+
 # 抖音媒体下载和本地音频标准化配置。
 class DouyinSettings(BaseModel):
     """抖音公开作品处理限制。"""
@@ -315,6 +323,8 @@ class AppSettings(BaseModel):
     llm: LlmProviderSettings
     # 图文视觉模型；未配置时文章与视频仍可运行。
     vision: VisionModelSettings | None = None
+    vision_provider: Literal["openai", "local_ocr"] = "openai"
+    local_ocr: LocalOcrSettings = Field(default_factory=LocalOcrSettings)
     # 抖音媒体下载限制与工具路径。
     douyin: DouyinSettings = Field(default_factory=DouyinSettings)
     # 小红书媒体下载限制与工具路径。
@@ -392,11 +402,14 @@ class AppSettings(BaseModel):
         temp_storage_provider = _optional_value(values, "KW_TEMP_STORAGE_PROVIDER") or (
             "tencent_cos" if asr_provider == "tencent" else "local"
         )
-        # 视觉模型变量；任一项存在时要求三项完整。
+        vision_provider = _optional_value(values, "KW_VISION_PROVIDER") or "openai"
+        # 使用兼容视觉接口时，任一项存在即要求三项完整。
         vision_keys = ("KW_VISION_API_KEY", "KW_VISION_BASE_URL", "KW_VISION_MODEL")
         # 视觉模型配置数据。
         vision_data: dict[str, object] | None = None
-        if any(_optional_value(values, key) for key in vision_keys):
+        if vision_provider == "openai" and any(
+            _optional_value(values, key) for key in vision_keys
+        ):
             vision_data = {
                 "api_key": values.get("KW_VISION_API_KEY"),
                 "base_url": values.get("KW_VISION_BASE_URL"),
@@ -443,6 +456,16 @@ class AppSettings(BaseModel):
                 "thinking_mode": values.get("KW_LLM_THINKING_MODE", "disabled") or None,
             },
             "vision": vision_data,
+            "vision_provider": vision_provider,
+            "local_ocr": (
+                {
+                    "executable": values.get("KW_TESSERACT_PATH", "tesseract"),
+                    "languages": values.get("KW_LOCAL_OCR_LANGUAGES", "chi_sim+eng"),
+                    "timeout_seconds": values.get("KW_LOCAL_OCR_TIMEOUT_SECONDS", "30"),
+                }
+                if vision_provider == "local_ocr"
+                else {}
+            ),
             "douyin": {
                 "request_timeout_seconds": values.get(
                     "KW_DOUYIN_REQUEST_TIMEOUT_SECONDS", "60"

@@ -23,9 +23,15 @@ ENV UV_DEFAULT_INDEX=${UV_DEFAULT_INDEX} \
 
 # 构建期 ASR 选择由 Compose 从 .env 传入，并决定是否安装本地推理 extra。
 ARG KW_ASR_PROVIDER=faster_whisper
+ARG KW_VISION_PROVIDER=openai
 
 # FFmpeg 是视频音频标准化的运行时依赖；系统用户在复制项目文件前固定创建。
-RUN sed -i \
+RUN case "${KW_VISION_PROVIDER}" in \
+        openai) set -- ffmpeg ;; \
+        local_ocr) set -- ffmpeg tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng ;; \
+        *) echo "不支持的 KW_VISION_PROVIDER: ${KW_VISION_PROVIDER}" >&2; exit 1 ;; \
+    esac && \
+    sed -i \
         -e "s|http://deb.debian.org/debian-security|${DEBIAN_SECURITY_MIRROR}|g" \
         -e "s|http://deb.debian.org/debian|${DEBIAN_MIRROR}|g" \
         /etc/apt/sources.list.d/debian.sources && \
@@ -38,7 +44,7 @@ RUN sed -i \
         -o Acquire::Retries=5 \
         -o Acquire::http::Timeout=60 \
         -o Acquire::https::Timeout=60 \
-        install --no-install-recommends --yes ffmpeg && \
+        install --no-install-recommends --yes "$@" && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --system knowwhere && \
     useradd --system --gid knowwhere --home-dir /app knowwhere && \
