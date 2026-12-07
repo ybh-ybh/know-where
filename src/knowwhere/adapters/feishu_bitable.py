@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -43,7 +44,7 @@ DEFAULT_CATEGORIES: Final[tuple[str, ...]] = (
 )
 
 # 当前由应用管理的多维表格 Schema 版本。
-SCHEMA_VERSION: Final[int] = 6
+SCHEMA_VERSION: Final[int] = 7
 
 # 应用采用保守的 UTF-8 上限，同时兼容远端直接返回的 TooLargeCell。
 _INLINE_BODY_BYTES: Final[int] = 80_000
@@ -56,6 +57,7 @@ _DOCUMENT_RATE_LIMIT_CODE: Final[int] = 99991400
 _BODY_FIELD: Final[str] = "完整正文/转录"
 _STORAGE_FIELD: Final[str] = "全文保存方式"
 _FULL_DOCUMENT_FIELD: Final[str] = "飞书全文文档"
+_DOCUMENT_DRAFT_FIELD: Final[str] = "全文文档草稿 ID"
 _DATABASE_STORAGE: Final[str] = "知归数据库"
 _LOGGER = logging.getLogger(__name__)
 
@@ -138,6 +140,7 @@ FIELD_DEFINITIONS: Final[tuple[FieldDefinition, ...]] = (
         _STORAGE_FIELD, 3, ("多维表格字段", "飞书文档", "仅元数据", _DATABASE_STORAGE)
     ),
     FieldDefinition("飞书全文文档", 15),
+    FieldDefinition(_DOCUMENT_DRAFT_FIELD, 1),
     FieldDefinition("内容质量", 3, ("完整", "部分", "仅元数据")),
     FieldDefinition("处理状态", 3, ("待处理", "处理中", "已完成", "部分成功", "失败")),
     FieldDefinition("失败阶段", 3, ("解析", "抓取", "下载", "转录", "AI", "归档")),
@@ -498,14 +501,20 @@ class FeishuBitableAdapter(CategoryCatalogPort, RecordArchivePort):
         )
 
     # 检查数据库保存的飞书记录引用是否仍然有效。
-    def archive_exists(self, archive: ArchiveResult) -> bool:
-        """远端记录被用户删除后返回假，以便流水线重新归档。"""
+    def archive_exists(
+        self, archive: ArchiveResult, content: ExtractedContent | None = None
+    ) -> bool:
+        """检查远端记录，并在内容一致时继续未完成的全文文档归档。"""
 
         # 归档提供方对应的本地工作区绑定。
         binding = self._binding_store.get(archive.provider)
         if binding is None or binding.workspace_id != archive.workspace_id:
             return False
-        return self._record_id_exists(binding, archive.record_id)
+        with self._archive_lock:
+            record = self._find_record(binding, archive.record_id)
+            if record is not None and content is not None:
+                self._resume_full_document(binding, archive.record_id, record, content)
+            return record is not None
 
     # 按内容 ID 幂等写入归档记录。
     def upsert(
@@ -522,6 +531,9 @@ class FeishuBitableAdapter(CategoryCatalogPort, RecordArchivePort):
             binding = self.ensure_workspace()
             existing_record_id = self._find_record_id(binding, content_id)
             if existing_record_id is not None:
+                record = self._find_record(binding, existing_record_id)
+                if record is not None:
+                    self._resume_full_document(binding, existing_record_id, record, content)
                 return self._archive_result(binding, existing_record_id)
 
             fields = self._record_fields(binding, content_id, content, analysis, datetime.now(UTC))
@@ -535,9 +547,7 @@ class FeishuBitableAdapter(CategoryCatalogPort, RecordArchivePort):
                     return self._archive_result(binding, record_id)
 
             # 先保存可阅读的表格记录。飞书文档失败时，流水线仍可提交完整原文到数据库。
-            preview = content.body_text.encode("utf-8")[:_BODY_PREVIEW_BYTES].decode(
-                "utf-8", errors="ignore"
-            )
+            preview = self._body_preview(content.body_text)
             preview_fields = {
                 **fields,
                 _BODY_FIELD: "正文预览（全文保存在知归数据库）\n\n" + preview,
@@ -546,6 +556,29 @@ class FeishuBitableAdapter(CategoryCatalogPort, RecordArchivePort):
             record_id = self._create_record(binding, preview_fields)
             self._attach_full_document(binding, record_id, content, preview)
             return self._archive_result(binding, record_id)
+
+    @staticmethod
+    def _body_preview(body_text: str) -> str:
+        return body_text.encode("utf-8")[:_BODY_PREVIEW_BYTES].decode("utf-8", errors="ignore")
+
+    def _resume_full_document(
+        self, binding: WorkspaceBinding, record_id: str, record: dict[str, Any],
+        content: ExtractedContent,
+    ) -> None:
+        fields = record.get("fields") or {}
+        digest = hashlib.sha256(content.body_text.encode("utf-8")).hexdigest()
+        if (
+            fields.get(_STORAGE_FIELD) != _DATABASE_STORAGE
+            or fields.get(_FULL_DOCUMENT_FIELD)
+            or fields.get(CONTENT_ID_FIELD) != f"cnt_{digest[:24]}"
+        ):
+            return
+        if binding.schema_version < SCHEMA_VERSION:
+            binding = self.ensure_workspace()
+        self._attach_full_document(
+            binding, record_id, content, self._body_preview(content.body_text),
+            draft_id=str(fields.get(_DOCUMENT_DRAFT_FIELD) or ""),
+        )
 
     @staticmethod
     def _records_path(binding: WorkspaceBinding) -> str:
@@ -561,29 +594,47 @@ class FeishuBitableAdapter(CategoryCatalogPort, RecordArchivePort):
         return record_id
 
     def _attach_full_document(
-        self, binding: WorkspaceBinding, record_id: str, content: ExtractedContent, preview: str
+        self,
+        binding: WorkspaceBinding,
+        record_id: str,
+        content: ExtractedContent,
+        preview: str,
+        *,
+        draft_id: str = "",
     ) -> None:
+        stage = "查找归档所有者"
         try:
             # 知归为个人归档工具。将文档阅读权授予多维表格所有者。
             owner_id = self._workspace_owner_id(binding)
             if not owner_id.startswith("ou_") or owner_id == self._application_open_id():
                 return
 
-            data = self._document_request(
-                "/open-apis/docx/v1/documents",
-                body={"title": content.title.strip()[:800] or "归档全文"},
-            )
-            document_id = str((data.get("document") or {}).get("document_id", ""))
+            record_path = f"{self._records_path(binding)}/{record_id}"
+            document_id = draft_id
             if not document_id:
-                raise RuntimeError("飞书创建全文文档响应缺少 document_id")
+                stage = "创建全文文档"
+                data = self._document_request(
+                    "/open-apis/docx/v1/documents",
+                    body={"title": content.title.strip()[:800] or "归档全文"},
+                )
+                document_id = str((data.get("document") or {}).get("document_id", ""))
+                if not document_id.isalnum():
+                    raise RuntimeError("飞书创建全文文档响应缺少有效 document_id")
+                self._request_json(
+                    "PUT", record_path, json={"fields": {_DOCUMENT_DRAFT_FIELD: document_id}}
+                )
+            elif not document_id.isalnum():
+                raise RuntimeError("全文文档草稿 ID 无效")
 
-            chunks = (
+            chunks = [
                 content.body_text[i : i + _DOCUMENT_BLOCK_LENGTH]
                 for i in range(0, len(content.body_text), _DOCUMENT_BLOCK_LENGTH)
-            )
+            ]
             path = f"/open-apis/docx/v1/documents/{document_id}/blocks/{document_id}/children"
-            for batch in batched(chunks, _DOCUMENT_BLOCK_BATCH_SIZE):
-                self._document_request(
+            stage = "写入全文"
+            start = self._written_document_blocks(path, chunks) if draft_id else 0
+            for batch in batched(chunks[start:], _DOCUMENT_BLOCK_BATCH_SIZE):
+                result = self._document_request(
                     path,
                     body={
                         "children": [
@@ -597,35 +648,75 @@ class FeishuBitableAdapter(CategoryCatalogPort, RecordArchivePort):
                     },
                     params={"client_token": str(uuid4()), "document_revision_id": "-1"},
                 )
+                if len(result.get("children") or []) != len(batch):
+                    raise RuntimeError("飞书未确认写入本批次的全部正文块")
 
-            self._request_json(
-                "POST",
-                f"/open-apis/drive/v1/permissions/{document_id}/members",
-                params={"type": "docx", "need_notification": "false"},
-                json={"member_type": "openid", "member_id": owner_id, "perm": "view"},
-            )
+            stage = "授予文档阅读权限"
+            self._grant_full_document_view(document_id, owner_id)
             workspace = urlsplit(binding.workspace_url)
             document_url = urlunsplit(
                 ("https", workspace.netloc or "feishu.cn", f"/docx/{document_id}", "", "")
             )
+            stage = "回填全文链接"
             self._request_json(
                 "PUT",
-                f"{self._records_path(binding)}/{record_id}",
+                record_path,
                 json={
                     "fields": {
+                        _DOCUMENT_DRAFT_FIELD: "",
                         _BODY_FIELD: "正文预览（全文见飞书文档）\n\n" + preview,
                         _STORAGE_FIELD: "飞书文档",
                         _FULL_DOCUMENT_FIELD: self._url_value(document_url, "打开全文"),
                     }
                 },
             )
-        except (RuntimeError, httpx.HTTPError) as error:
-            # 不附上写入失败的文档链接，保留已建的表格记录和 PostgreSQL 全文。
-            _LOGGER.warning(
-                "飞书全文文档归档失败，将保存到知归数据库（%s，代码 %s）",
-                type(error).__name__,
-                getattr(error, "code", None),
+        except (RuntimeError, ValueError, httpx.HTTPError) as error:
+            code = getattr(error, "code", None)
+            if isinstance(error, httpx.HTTPStatusError):
+                try:
+                    response = error.response.json()
+                except ValueError:
+                    response = {}
+                if isinstance(response, dict):
+                    code = response.get("code")
+            # 只记录阶段及错误码，保留未公开草稿以支持重新发送后继续写入。
+            _LOGGER.warning("飞书全文文档%s失败，全文保存在知归数据库（代码 %s）", stage, code)
+
+    def _written_document_blocks(self, path: str, chunks: list[str]) -> int:
+        count = 0
+        params = {"page_size": "50"}
+        while True:
+            data = self._request_json("GET", path, params=params)
+            for block in data.get("items") or []:
+                elements = (block.get("text") or {}).get("elements") or []
+                if block.get("block_type") != 2:
+                    raise RuntimeError("全文文档草稿含有非文本块")
+                value = "".join(item.get("text_run", {}).get("content", "") for item in elements)
+                if not value:
+                    continue
+                if count >= len(chunks) or chunks[count] != value:
+                    raise RuntimeError("全文文档草稿与当前正文不匹配")
+                count += 1
+            if not data.get("has_more"):
+                return count
+            page_token = data.get("page_token")
+            if not page_token or params.get("page_token") == page_token:
+                raise RuntimeError("飞书全文文档分页令牌无效")
+            params = {"page_size": "50", "page_token": str(page_token)}
+
+    def _grant_full_document_view(self, document_id: str, owner_id: str) -> None:
+        path = f"/open-apis/drive/v1/permissions/{document_id}/members"
+        try:
+            self._request_json(
+                "POST",
+                path,
+                params={"type": "docx", "need_notification": "false"},
+                json={"member_type": "openid", "member_id": owner_id, "perm": "view"},
             )
+        except (FeishuApiError, httpx.HTTPStatusError):
+            members = self._request_json("GET", path, params={"type": "docx"}).get("items") or []
+            if not any(member.get("member_id") == owner_id for member in members):
+                raise
 
     def _document_request(
         self, path: str, *, body: dict[str, Any], params: dict[str, str] | None = None
@@ -1091,8 +1182,10 @@ class FeishuBitableAdapter(CategoryCatalogPort, RecordArchivePort):
                 return None
 
     # 分页检查指定记录 ID，避免依赖供应商的“记录不存在”错误码。
-    def _record_id_exists(self, binding: WorkspaceBinding, record_id: str) -> bool:
-        """只在当前数据表仍包含指定记录时返回真。"""
+    def _find_record(
+        self, binding: WorkspaceBinding, record_id: str
+    ) -> dict[str, Any] | None:
+        """在当前数据表查找指定记录。"""
 
         # 下一页令牌。
         page_token: str | None = None
@@ -1108,19 +1201,15 @@ class FeishuBitableAdapter(CategoryCatalogPort, RecordArchivePort):
                 f"{binding.table_id}/records",
                 params=params,
             )
-            # 当前页所有有效记录 ID。
-            current_record_ids = {
-                str(item.get("record_id", ""))
-                for item in data.get("items") or []
-                if isinstance(item, dict)
-            }
-            if record_id in current_record_ids:
-                return True
+            for item in data.get("items") or []:
+                if isinstance(item, dict) and str(item.get("record_id", "")) == record_id:
+                    return item
             if not data.get("has_more"):
-                return False
-            page_token = str(data.get("page_token", "")) or None
-            if page_token is None:
-                return False
+                return None
+            next_page = str(data.get("page_token", "")) or None
+            if next_page is None or next_page == page_token:
+                return None
+            page_token = next_page
 
     # 构造稳定外部引用。
     @staticmethod
