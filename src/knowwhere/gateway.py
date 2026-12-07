@@ -187,8 +187,8 @@ class _MessageHandler:
         try:
             self._reply_client.reply_text(
                 message_id,
-                "知归已收到消息，但没有识别到微信公众号、稀土掘金、GitHub 或抖音链接。"
-                "请直接粘贴受支持的文章、仓库或抖音图文/视频链接。",
+                "知归已收到消息，但没有识别到受支持的链接。"
+                "请直接粘贴受支持的文章、文档、仓库、图文或视频的原始链接。",
             )
         except Exception:
             return
